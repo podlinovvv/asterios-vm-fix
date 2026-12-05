@@ -8,11 +8,10 @@
 
 ## Как скачать и поставить
 
-1. Перейди на страницу [последнего релиза](https://github.com/podlinovvv/asterios-vm-fix/releases/latest).
-2. Внизу в блоке **Assets** нажми на файл **`wtsapi32.dll`**, чтобы скачать его.
-3. Положи скачанный `wtsapi32.dll` в папку **`asterios`** внутри папки с игрой — туда же, где лежит `AsteriosGame.exe` (например: `D:\Games\Asterios\asterios\wtsapi32.dll`).
+1. Скачай файл по прямой ссылке: **[wtsapi32.dll](https://github.com/podlinovvv/asterios-vm-fix/releases/latest/download/wtsapi32.dll)** (или со [страницы релизов](https://github.com/podlinovvv/asterios-vm-fix/releases/latest)).
+2. Положи скачанный `wtsapi32.dll` в папку **`asterios`** внутри папки с игрой — туда же, где лежит `AsteriosGame.exe` (например: `D:\Games\Asterios\asterios\wtsapi32.dll`).
    Важно: именно в подпапку `asterios`, а не в корень рядом с `Asterios.exe`.
-4. Запускай игру как обычно.
+3. Запускай игру как обычно.
 
 Если захочешь всё откатить — просто удали этот файл `wtsapi32.dll`.
 

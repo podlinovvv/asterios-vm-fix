@@ -202,18 +202,19 @@ MAKE_PROXY(77, WTSWaitSystemEvent)
 
 /*
  * AsteriosGame.exe (Lineage 2 Asterios) anti-VM false positive fix
- * under Windows 11 Hyper-V / Virtualization-Based Security (VBS).
+ * under Windows 10/11 Hyper-V / Virtualization-Based Security (VBS).
  *
  * AsteriosGame.exe performs two VMProtect CPUID checks at startup:
  *   1) base + 0x01565A4B (VM_CPUID handler)
  *   2) base + 0x01570BFC (popfd(TF=1); cpuid; nop -- Hyper-V trap check)
  *
  * Flow:
- *   - DllMain places a one-shot PAGE_GUARD on the EntryPoint page (zero code
- *     bytes modified; survives LdrInitializeThunk's NtContinue DR wipe).
- *   - On instruction #1 at EntryPoint, VEH arms DR0 = base + 0x01565A4B.
+ *   - DllMain places one-shot PAGE_GUARD on both the EntryPoint page and the
+ *     CPUID #1 page (zero code bytes modified; survives LdrInitializeThunk's
+ *     NtContinue DR wipe even if an AV/overlay reads EntryPoint early).
+ *   - On first execution of either guarded page, VEH arms DR0 = CPUID #1.
  *   - At CPUID #1 (leaf 1): emulates cpuid with ECX[31]=0, advances EIP+=2,
- *     and moves DR0 -> base + 0x01570BFC.
+ *     and moves DR0 -> CPUID #2.
  *   - At CPUID #2 (leaf 1): emulates cpuid with ECX[31]=0, advances EIP+=2,
  *     and clears DR0/DR6/DR7 cleanly.
  */
@@ -223,6 +224,8 @@ MAKE_PROXY(77, WTSWaitSystemEvent)
 static DWORD g_cpuid1_va = 0;
 static DWORD g_cpuid2_va = 0;
 static DWORD g_ep_page = 0;
+static DWORD g_cpuid1_page = 0;
+static volatile LONG g_cpuid1_done = 0;
 static volatile LONG g_done = 0;
 static PVOID g_veh_handle = NULL;
 
@@ -269,21 +272,26 @@ static BOOL verify_cpuid_opcode(DWORD va) {
 static void emulate_cpuid(PCONTEXT ctx, DWORD next_dr0) {
     int leaf = (int)ctx->Eax;
     int subleaf = (int)ctx->Ecx;
-    int regs[4] = {0, 0, 0, 0};
+    int regs[4];
     __cpuidex(regs, leaf, subleaf);
 
     if (leaf == 1) {
         regs[2] &= ~(1 << 31);
         if (next_dr0) {
+            InterlockedExchange(&g_cpuid1_done, 1);
             ctx->Dr0 = next_dr0;
             ctx->Dr7 = (ctx->Dr7 & ~0x000F0003u) | 0x00000001u;
         } else {
             ctx->Dr0 = 0;
             ctx->Dr7 = 0;
+            InterlockedExchange(&g_cpuid1_done, 1);
             InterlockedExchange(&g_done, 1);
         }
     } else if ((unsigned int)leaf >= 0x40000000u && (unsigned int)leaf <= 0x4000FFFFu) {
-        regs[0] = regs[1] = regs[2] = regs[3] = 0;
+        regs[0] = 0;
+        regs[1] = 0;
+        regs[2] = 0;
+        regs[3] = 0;
     }
 
     ctx->Eax = (DWORD)regs[0];
@@ -301,15 +309,21 @@ static LONG WINAPI veh_handler(PEXCEPTION_POINTERS ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
     PCONTEXT ctx = ep->ContextRecord;
 
-    if (code == STATUS_GUARD_PAGE_VIOLATION && g_ep_page) {
+    if (code == STATUS_GUARD_PAGE_VIOLATION && !g_cpuid1_done) {
         DWORD faultPage = 0;
         if (ep->ExceptionRecord->NumberParameters >= 2) {
             faultPage = (DWORD)ep->ExceptionRecord->ExceptionInformation[1] & ~0xFFFu;
         }
-        if (faultPage == g_ep_page || (ctx->Eip & ~0xFFFu) == g_ep_page) {
-            ctx->Dr0 = g_cpuid1_va;
-            ctx->Dr6 = 0;
-            ctx->Dr7 = (ctx->Dr7 & ~0x000F0003u) | 0x00000001u;
+        DWORD eipPage = ctx->Eip & ~0xFFFu;
+        if ((g_ep_page && (faultPage == g_ep_page || eipPage == g_ep_page)) ||
+            (g_cpuid1_page && (faultPage == g_cpuid1_page || eipPage == g_cpuid1_page))) {
+            if (ctx->Eip == g_cpuid1_va) {
+                emulate_cpuid(ctx, g_cpuid2_va);
+            } else {
+                ctx->Dr0 = g_cpuid1_va;
+                ctx->Dr6 = 0;
+                ctx->Dr7 = (ctx->Dr7 & ~0x000F0003u) | 0x00000001u;
+            }
             return EXCEPTION_CONTINUE_EXECUTION;
         }
     }
@@ -342,6 +356,9 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) {
                 g_cpuid2_va = verify_cpuid_opcode(c2) ? c2 : 0;
                 g_veh_handle = AddVectoredExceptionHandler(1, veh_handler);
                 set_guard_page(ep_va, &g_ep_page);
+                if ((c1 & ~0xFFFu) != (ep_va & ~0xFFFu)) {
+                    set_guard_page(c1, &g_cpuid1_page);
+                }
             }
         }
     } else if (reason == DLL_PROCESS_DETACH) {

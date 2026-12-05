@@ -1,6 +1,8 @@
 # Asterios — фикс ошибки "cannot run under a Virtual Machine"
 
-Фикс для ошибки `Sorry, this application cannot run under a Virtual Machine.` на Windows 10/11 при включённой изоляции ядра (VBS), Hyper-V, WSL2 или Docker. Настройки Windows и BIOS отключать не нужно.
+Фикс для ошибки `Sorry, this application cannot run under a Virtual Machine.` на Windows 10/11 при включённой изоляции ядра (VBS), Hyper-V, WSL2 или Docker.
+
+Настройки Windows и BIOS отключать не нужно.
 
 ## Установка
 
